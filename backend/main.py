@@ -77,16 +77,17 @@ async def health_check():
 
 
 @app.post("/parse-bill")
-async def parse_bill(file: UploadFile = File(...), use_vision: bool = False):
+async def parse_bill(file: UploadFile = File(...), use_vision: bool = False, document_type: str = "invoice"):
     """
-    Parse a bill image and extract structured information.
+    Parse an invoice or receipt image and extract structured information.
 
     Args:
-        file: Bill image file (JPEG, PNG, WEBP)
-        use_vision: Use GPT-4 Vision for extraction (True) or Document Intelligence (False)
+        file: Invoice/Receipt image file (JPEG, PNG, WEBP)
+        use_vision: Use GPT-4o for extraction (True) or Document Intelligence (False)
+        document_type: Type of document to process - "invoice" or "receipt"
 
     Returns:
-        Extracted bill data in JSON format
+        Extracted document data in JSON format
     """
     temp_file_path = None
 
@@ -96,6 +97,13 @@ async def parse_bill(file: UploadFile = File(...), use_vision: bool = False):
             raise HTTPException(
                 status_code=400,
                 detail=f"Invalid file type. Supported types: JPEG, PNG, WEBP. Got: {file.content_type}"
+            )
+
+        # Validate document type
+        if document_type.lower() not in ["invoice", "receipt"]:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid document type. Supported types: 'invoice', 'receipt'. Got: {document_type}"
             )
 
         # Save uploaded file temporarily
@@ -112,34 +120,54 @@ async def parse_bill(file: UploadFile = File(...), use_vision: bool = False):
 
             temp_file.write(contents)
 
-        # Extract bill data
+        # Extract document data
         logger.info(
-            f"Processing bill image using {'GPT-4 Vision' if use_vision else 'Document Intelligence'}")
+            f"Processing {document_type} image using {'GPT-4o' if use_vision else 'Document Intelligence'}")
 
         if use_vision or doc_intelligence_service.client is None:
-            # Use GPT-4 Vision
+            # Use GPT-4o
             bill_data = ai_service.extract_bill_with_vision(temp_file_path)
+            if bill_data:
+                bill_data.document_type = document_type.lower()
         else:
-            # Use Document Intelligence
+            # Use Document Intelligence with specified document type
             bill_data = doc_intelligence_service.extract_bill_data(
-                temp_file_path)
+                temp_file_path, document_type=document_type)
 
-            # Fallback to GPT-4 Vision if Document Intelligence fails
+            # Validate extraction quality
+            if bill_data:
+                validation = doc_intelligence_service.validate_extraction(
+                    bill_data)
+                logger.info(
+                    f"Extraction validation - Confidence: {validation['confidence_score']:.2f}, Issues: {validation['issues']}")
+
+                # Fallback to Vision if confidence is too low
+                if validation['should_use_vision_fallback']:
+                    logger.info(
+                        f"Document Intelligence confidence too low ({validation['confidence_score']:.2f}), falling back to GPT-4o")
+                    bill_data = ai_service.extract_bill_with_vision(
+                        temp_file_path)
+                    if bill_data:
+                        bill_data.document_type = document_type.lower()
+
+            # Fallback to GPT-4o if Document Intelligence returns None
             if not bill_data:
                 logger.info(
-                    "Document Intelligence extraction failed, falling back to GPT-4 Vision")
+                    "Document Intelligence extraction failed, falling back to GPT-4o")
                 bill_data = ai_service.extract_bill_with_vision(temp_file_path)
+                if bill_data:
+                    bill_data.document_type = document_type.lower()
 
         if not bill_data:
             raise HTTPException(
                 status_code=500,
-                detail="Failed to extract bill data from image"
+                detail=f"Failed to extract {document_type} data from image"
             )
 
         return {
             "success": True,
             "data": bill_data.dict(),
-            "message": "Bill parsed successfully"
+            "message": f"{document_type.capitalize()} parsed successfully"
         }
 
     except HTTPException:

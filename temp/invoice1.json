@@ -1,0 +1,23 @@
+{
+  "merchant_name": "Tech-Connect Retail Private Limited,",
+  "merchant_address": "Sy. No.130,256,259,268 and 283, Malur Industrial Area,, Hosakote Village, Lakkur Hobli Malur Taluk, Kolar,\nKarnataka, 563130, Bangalore, Karnataka",
+  "merchant_phone": null,
+  "transaction_date": "2020-08-31",
+  "transaction_time": null,
+  "invoice_number": null,
+  "line_items": [
+    {
+      "item_name": "Honor MagicBook 15 Ryzen",
+      "quantity": 1.0,
+      "unit_price": 42990.0,
+      "total_price": 42990.0,
+      "tax": null
+    }
+  ],
+  "subtotal": 0.0,
+  "tax_amount": 0.0,
+  "total_amount": 42990.0,
+  "payment_method": null,
+  "staff_id": null,
+  "store_location": null
+}

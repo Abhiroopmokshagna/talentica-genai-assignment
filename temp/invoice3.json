@@ -1,0 +1,44 @@
+{
+  "merchant_name": "Eurofins IT Solutions India Pvt Ltd,,",
+  "merchant_address": "3rd Cross, Lalbagh Road",
+  "merchant_phone": null,
+  "transaction_date": "2019-10-28",
+  "transaction_time": null,
+  "invoice_number": null,
+  "line_items": [
+    {
+      "item_name": "Varasiddhi Silks Men's Formal Shirt (SH-05-42, Navy Blue, 42)",
+      "quantity": 1.0,
+      "unit_price": 538.1,
+      "total_price": 565.0,
+      "tax": null
+    },
+    {
+      "item_name": "Shipping Charges",
+      "quantity": 1.0,
+      "unit_price": 30.96,
+      "total_price": 32.5,
+      "tax": null
+    },
+    {
+      "item_name": "Varasiddhi Silks Men's Formal Shirt (SH-05-40, Navy Blue, 40)",
+      "quantity": 1.0,
+      "unit_price": 538.1,
+      "total_price": 565.0,
+      "tax": null
+    },
+    {
+      "item_name": "Shipping Charges",
+      "quantity": 1.0,
+      "unit_price": 30.96,
+      "total_price": 32.5,
+      "tax": null
+    }
+  ],
+  "subtotal": 56.88,
+  "tax_amount": 0.77,
+  "total_amount": 0.0,
+  "payment_method": null,
+  "staff_id": null,
+  "store_location": null
+}

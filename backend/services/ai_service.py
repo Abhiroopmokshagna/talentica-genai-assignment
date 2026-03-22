@@ -4,7 +4,7 @@ Service for Azure OpenAI and AI Foundry operations
 import base64
 import json
 import logging
-from typing import Optional, List
+from typing import Optional, List, Union
 from openai import AzureOpenAI
 from config import (
     AZURE_OPENAI_ENDPOINT,
@@ -12,7 +12,7 @@ from config import (
     AZURE_OPENAI_DEPLOYMENT,
     AZURE_OPENAI_API_VERSION,
 )
-from models.bill_schema import BillData
+from models.bill_schema import InvoiceData, ReceiptData, LineItem, BillData
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +35,7 @@ class AIService:
 
     def extract_bill_with_vision(self, image_path: str) -> Optional[BillData]:
         """
-        Extract bill information from image using GPT-4 Vision and structured output.
+        Extract bill information from image using GPT-4o and structured output.
         This provides high accuracy using generative AI.
 
         Args:
@@ -63,18 +63,51 @@ class AIService:
 
             # Create the extraction prompt
             extraction_prompt = """
-Analyze this bill/receipt image and extract all information into a structured format.
-Please extract:
-1. Merchant/Store name and details (address, phone)
-2. Transaction date and time
-3. Invoice/Receipt number
-4. Each line item with: name, quantity, unit price, total price, tax
-5. Subtotal, tax amount, and total amount
-6. Payment method used
-
-Provide accurate extraction with near 100% accuracy. Be precise with numbers and dates.
-Extract all visible information from the bill.
-"""
+                Analyze this document image and extract all information into a JSON structure.
+                First, determine if this is an INVOICE or RECEIPT.
+                
+                Set "document_type" to "invoice" if this is an invoice or bill.
+                Set "document_type" to "receipt" if this is a receipt or proof of purchase.
+                
+                Return ONLY valid JSON (no explanation text before or after) in this exact format:
+                {
+                    "document_type": "invoice" or "receipt",
+                    "merchant_name": "Seller/Vendor/Business name",
+                    "merchant_address": "Seller's full address",
+                    "merchant_phone": "Seller's phone if visible",
+                    "transaction_date": "Date in YYYY-MM-DD format",
+                    "transaction_time": "Time if visible",
+                    "invoice_number": "Invoice/Receipt number",
+                    "line_items": [
+                        {
+                            "item_name": "Item description",
+                            "quantity": 1.0,
+                            "unit_price": 0.00,
+                            "total_price": 0.00,
+                            "tax": null or amount
+                        }
+                    ],
+                    "subtotal": 0.00,
+                    "tax_amount": 0.00,
+                    "total_discount": 0.00 or null,
+                    "total_amount": 0.00,
+                    "payment_method": "Payment method if visible"
+                }
+                
+                For INVOICES, also include if available:
+                - due_date
+                - customer_name (buyer/bill-to name)
+                - billing_address (where to send bill)
+                - billing_address_recipient (bill-to recipient name)
+                - shipping_address (where to ship)
+                - shipping_address_recipient (ship-to recipient name)
+                - vendor_tax_id (GST, VAT, Tax ID, etc.)
+                
+                For RECEIPTS, also include if available:
+                - staff_id, store_location, tip_amount, total_with_tip
+                
+                Be precise with all numeric values and dates. Extract all visible line items.
+            """
 
             response = self.client.chat.completions.create(
                 model=self.deployment,
@@ -102,13 +135,14 @@ Extract all visible information from the bill.
             # Parse the response
             response_text = response.choices[0].message.content
             bill_data = self._parse_ai_response(response_text)
+            logger.info(f"Extracted bill data: {bill_data}")
             return bill_data
 
         except Exception as e:
-            logger.error(f"Error extracting bill with GPT-4 Vision: {e}")
+            logger.error(f"Error extracting bill with GPT-4o: {e}")
             return None
 
-    def answer_bill_query(self, query: str, bill_data: BillData) -> str:
+    def answer_bill_query(self, query: str, bill_data: Union[InvoiceData, ReceiptData]) -> str:
         """
         Answer user queries based on extracted bill information.
 
@@ -148,7 +182,7 @@ Extract all visible information from the bill.
                 messages=[
                     {
                         "role": "system",
-                        "content": "You are a helpful assistant that answers questions about bills and receipts. Answer based only on the provided bill data."
+                        "content": "You are a helpful assistant that answers questions about invoices. Answer based only on the provided invoice data."
                     },
                     {
                         "role": "user",
@@ -192,7 +226,7 @@ Extract all visible information from the bill.
             logger.error(f"Error in chat: {e}")
             return f"Error: {str(e)}"
 
-    def _parse_ai_response(self, response_text: str) -> Optional[BillData]:
+    def _parse_ai_response(self, response_text: str) -> Optional[Union[InvoiceData, ReceiptData]]:
         """
         Parse AI response and extract bill data.
         Attempts to find JSON in the response first, then parse as text.
@@ -201,7 +235,7 @@ Extract all visible information from the bill.
             response_text: Response from AI model
 
         Returns:
-            BillData object or None
+            InvoiceData or ReceiptData object or None
         """
         try:
             # Try to extract JSON from response
@@ -215,7 +249,7 @@ Extract all visible information from the bill.
                 # If no JSON found, create from text response
                 data = self._create_bill_from_text(response_text)
 
-            # Transform to BillData if needed
+            # Transform to appropriate model based on document_type
             if isinstance(data, dict):
                 return self._dict_to_bill_data(data)
             return data
@@ -228,6 +262,7 @@ Extract all visible information from the bill.
         """Create bill structure from text response"""
         # Basic parsing - in production, use more sophisticated parsing
         return {
+            "document_type": "receipt",
             "merchant_name": "Unknown",
             "line_items": [],
             "subtotal": 0.0,
@@ -235,10 +270,8 @@ Extract all visible information from the bill.
             "total_amount": 0.0
         }
 
-    def _dict_to_bill_data(self, data: dict) -> BillData:
-        """Convert dictionary to BillData object"""
-        from ..models.bill_schema import LineItem
-
+    def _dict_to_bill_data(self, data: dict) -> Union[InvoiceData, ReceiptData]:
+        """Convert dictionary to InvoiceData or ReceiptData object based on document_type"""
         # Extract line items
         line_items = []
         items = data.get("line_items", [])
@@ -252,21 +285,44 @@ Extract all visible information from the bill.
                     tax=item.get("tax")
                 ))
 
-        return BillData(
-            merchant_name=data.get("merchant_name", "Unknown"),
-            merchant_address=data.get("merchant_address"),
-            merchant_phone=data.get("merchant_phone"),
-            transaction_date=data.get("transaction_date"),
-            transaction_time=data.get("transaction_time"),
-            invoice_number=data.get("invoice_number"),
-            line_items=line_items or [LineItem(
+        # Common fields for both models
+        common_fields = {
+            "merchant_name": data.get("merchant_name", "Unknown"),
+            "merchant_address": data.get("merchant_address"),
+            "merchant_phone": data.get("merchant_phone"),
+            "transaction_date": data.get("transaction_date"),
+            "transaction_time": data.get("transaction_time"),
+            "invoice_number": data.get("invoice_number"),
+            "line_items": line_items or [LineItem(
                 item_name="Item",
                 quantity=1,
                 unit_price=0,
                 total_price=0
             )],
-            subtotal=float(data.get("subtotal", 0)),
-            tax_amount=float(data.get("tax_amount", 0)),
-            total_amount=float(data.get("total_amount", 0)),
-            payment_method=data.get("payment_method")
-        )
+            "subtotal": float(data.get("subtotal", 0)),
+            "tax_amount": float(data.get("tax_amount", 0)),
+            "total_amount": float(data.get("total_amount", 0)),
+            "payment_method": data.get("payment_method")
+        }
+
+        # Determine document type and create appropriate model
+        doc_type = data.get("document_type", "receipt").lower()
+
+        if doc_type == "invoice":
+            return InvoiceData(
+                **common_fields,
+                due_date=data.get("due_date"),
+                customer_name=data.get("customer_name"),
+                customer_address=data.get("customer_address"),
+                po_number=data.get("po_number"),
+                vat_id=data.get("vat_id")
+            )
+        else:
+            # Default to receipt
+            return ReceiptData(
+                **common_fields,
+                staff_id=data.get("staff_id"),
+                store_location=data.get("store_location"),
+                tip_amount=data.get("tip_amount"),
+                total_with_tip=data.get("total_with_tip")
+            )

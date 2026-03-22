@@ -16,7 +16,7 @@ An intelligent bill parsing assistant built with FastAPI and Streamlit that leve
 
    - Upload bill images (JPEG, PNG, WEBP)
    - Extract structured data using:
-     - Azure Document Intelligence (prebuilt receipt model)
+     - Azure Document Intelligence (prebuilt invoice model)
      - GPT-4 Vision with structured output
    - Automatic fallback between methods
    - High accuracy extraction (targeting ~100%)
@@ -66,7 +66,7 @@ An intelligent bill parsing assistant built with FastAPI and Streamlit that leve
 │   Azure      │  │   Azure      │
 │  Document   │  │  OpenAI      │
 │Intelligence │  │ (GPT-4 Vision,│
-│(Receipt     │  │  GPT-4)      │
+│ Invoice    │  │  GPT-4)      │
 │ Model)      │  │              │
 └──────────────┘  └──────────────┘
 ```
@@ -410,7 +410,7 @@ Clear conversation history for a session
   "merchant_phone": str,          # Store phone
   "transaction_date": str,        # Date of purchase
   "transaction_time": str,        # Time of purchase
-  "invoice_number": str,          # Receipt number
+  "invoice_number": str,          # Invoice number
   "line_items": [                 # Items purchased
     {
       "item_name": str,
@@ -461,7 +461,7 @@ Clear conversation history for a session
 - Try the other extraction method (GPT-4 Vision vs Document Intelligence)
 - Ensure bill image is clear and readable
 - Check image resolution is adequate (min 200x200 pixels)
-- Verify Document Intelligence model is "prebuilt-receipt"
+- Verify Document Intelligence model is "prebuilt-invoice"
 
 ## Best Practices
 
@@ -493,7 +493,7 @@ Clear conversation history for a session
 
 ### For Faster Parsing
 
-- Use Document Intelligence for standard receipts (faster)
+- Use Document Intelligence for standard invoices (faster)
 - Cache extraction results for duplicate bills
 
 ### For Accuracy
