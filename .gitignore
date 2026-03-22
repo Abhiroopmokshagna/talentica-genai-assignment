@@ -41,3 +41,4 @@ exports/*
 !exports/.gitkeep
 *.pyc
 .streamlit/secrets.toml
+exports/

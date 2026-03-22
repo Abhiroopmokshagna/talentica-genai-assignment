@@ -19,6 +19,8 @@ from utils.file_utils import (
 from models.bill_schema import BillData, BillQueryRequest, ChatMessage, ExportRequest, ChatRequest
 from services.ai_service import AIService
 from services.document_intelligence_service import DocumentIntelligenceService
+from workflow.graph import run_extraction_workflow_sync
+from workflow.state import BillExtractionRequest, BillExtractionResponse
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
@@ -56,6 +58,7 @@ async def root():
         "version": "1.0.0",
         "endpoints": {
             "parse_bill": "/parse-bill",
+            "parse_bill_workflow": "/parse-bill-workflow",
             "query_bill": "/query-bill",
             "export_bill": "/export-bill",
             "chat": "/chat",
@@ -74,6 +77,83 @@ async def health_check():
             "ai_service": ai_service.client is not None
         }
     }
+
+
+@app.post("/parse-bill-workflow")
+async def parse_bill_workflow(file: UploadFile = File(...), document_type: str = "auto", export_format: str = "json"):
+    """
+    Parse bill using LangGraph workflow with self-correction.
+
+    This endpoint uses a multi-step workflow:
+    1. Extraction: Extract data from image
+    2. Validation: Validate extracted data
+    3. Correction: Self-correct any errors found
+    4. Export: Save validated data
+
+    Args:
+        file: Invoice/Receipt image file (JPEG, PNG, WEBP)
+        document_type: Type of document ("invoice", "receipt", or "auto")
+        export_format: Export format ("json")
+
+    Returns:
+        BillExtractionResponse with result and metadata
+    """
+    temp_file_path = None
+
+    try:
+        # Validate file type
+        if file.content_type not in ["image/jpeg", "image/png", "image/jpg", "image/webp"]:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid file type. Supported: JPEG, PNG, WEBP. Got: {file.content_type}"
+            )
+
+        # Save uploaded file temporarily
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".jpg") as temp_file:
+            temp_file_path = temp_file.name
+            contents = await file.read()
+
+            if len(contents) > MAX_FILE_SIZE:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"File exceeds {MAX_FILE_SIZE/(1024*1024):.1f}MB limit"
+                )
+
+            temp_file.write(contents)
+
+        logger.info(f"[API] Starting LangGraph workflow for: {file.filename}")
+
+        # Run the LangGraph workflow
+        result_state = run_extraction_workflow_sync(
+            image_path=temp_file_path,
+            document_type=document_type,
+            export_format=export_format
+        )
+
+        # Build response
+        response = BillExtractionResponse(
+            success=result_state.status == "complete",
+            status=result_state.status,
+            errors=result_state.validation_errors,
+            confidence_score=result_state.confidence_score,
+            correction_attempts=result_state.correction_attempts
+        )
+
+        if result_state.final_data:
+            response.data = result_state.final_data.model_dump(
+                exclude_none=True)
+
+        logger.info(f"[API] Workflow completed: {response.status}")
+        return response
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"[API] Error in workflow: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        if temp_file_path:
+            cleanup_temp_file(temp_file_path)
 
 
 @app.post("/parse-bill")
@@ -292,22 +372,34 @@ async def chat_with_history(session_id: str, chat_request: ChatRequest):
         if session_id not in conversation_history:
             conversation_history[session_id] = []
 
-        # Store bill context in session if provided
+        # Build messages: start with system message containing full bill context
+        messages_to_send = []
         if bill_context:
-            conversation_history[session_id].append({
+            import json as _json
+            full_context = _json.dumps(bill_context, indent=2)
+            messages_to_send.append({
                 "role": "system",
-                # Limit context size
-                "content": f"Bill context: {str(bill_context)[:500]}"
+                "content": (
+                    "You are a helpful assistant that answers questions about invoices and receipts. "
+                    "Answer based only on the provided bill data. If asked about shipping, billing, "
+                    "customer, or vendor details, look carefully in the bill data below. "
+                    "When formatting responses: use plain bullet points (- ) for lists, never use bold or italic text, "
+                    "never mix formatting styles. Keep all responses clean and consistent.\n\n"
+                    f"Bill Data:\n{full_context}"
+                )
             })
 
-        # Add user message to history
+        # Add user message to session history
         conversation_history[session_id].append({
             "role": "user",
             "content": message
         })
 
+        # Append the session conversation history (user/assistant turns only)
+        messages_to_send.extend(conversation_history[session_id])
+
         # Get AI response
-        response = ai_service.chat(conversation_history[session_id])
+        response = ai_service.chat(messages_to_send)
 
         # Add assistant response to history
         conversation_history[session_id].append({

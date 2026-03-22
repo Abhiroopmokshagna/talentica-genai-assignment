@@ -35,7 +35,7 @@ class DocumentIntelligenceService:
     def extract_bill_data(self, image_path: str, document_type: str = "invoice") -> Optional[Union[InvoiceData, ReceiptData]]:
         """
         Extract structured invoice or receipt information from an image using Document Intelligence.
-        Falls back to GPT-4V if Document Intelligence is unavailable.
+        Falls back to GPT-4o (multimodal) if Document Intelligence is unavailable.
 
         Args:
             image_path: Path to the invoice/receipt image

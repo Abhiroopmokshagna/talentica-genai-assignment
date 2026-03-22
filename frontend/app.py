@@ -84,14 +84,14 @@ def check_api_health():
 
 
 def process_bill(uploaded_file, document_type="invoice"):
-    """Process bill upload"""
+    """Process bill upload using LangGraph workflow"""
     try:
         files = {"file": (uploaded_file.name, uploaded_file,
                           uploaded_file.type)}
         response = requests.post(
-            f"{API_BASE_URL}/parse-bill",
+            f"{API_BASE_URL}/parse-bill-workflow",
             files=files,
-            params={"use_vision": False, "document_type": document_type},
+            params={"document_type": document_type, "export_format": "json"},
             timeout=60
         )
 
@@ -207,18 +207,29 @@ def main():
                 st.session_state.current_file, st.session_state.document_type)
 
             if result and result.get("success"):
-                st.session_state.bill_data = result["data"]
+                # Store both extracted data and workflow metadata
+                bill_with_metadata = result.get("data", {})
+                bill_with_metadata["confidence_score"] = result.get(
+                    "confidence_score")
+                bill_with_metadata["correction_attempts"] = result.get(
+                    "correction_attempts", 0)
+                bill_with_metadata["status"] = result.get("status", "complete")
+                bill_with_metadata["errors"] = result.get("errors", [])
+
+                st.session_state.bill_data = bill_with_metadata
                 st.session_state.processed_file = st.session_state.current_file.name
-                st.success(f"✅ {doc_type_label} processed!")
+                st.success(f"✅ {doc_type_label} processed successfully!")
             else:
-                st.error(f"❌ Failed to process {doc_type_label}")
+                error_msg = result.get(
+                    "errors", ["Unknown error"]) if result else "Processing failed"
+                st.error(f"❌ Failed to process {doc_type_label}: {error_msg}")
                 st.session_state.processed_file = None
 
         st.session_state.is_processing = False
 
     # Display bill summary if data exists
     if st.session_state.bill_data:
-        col1, col2, col3 = st.columns(3)
+        col1, col2, col3, col4 = st.columns(4)
         with col1:
             st.metric("Merchant", st.session_state.bill_data.get(
                 "merchant_name", "N/A")[:25])
@@ -228,6 +239,35 @@ def main():
         with col3:
             st.metric(
                 "Total", f"₹{st.session_state.bill_data.get('total_amount', 0):.2f}")
+        with col4:
+            # Display workflow confidence score if available
+            confidence = st.session_state.bill_data.get("confidence_score")
+            if confidence is not None:
+                confidence_pct = confidence * 100
+                st.metric("Confidence", f"{confidence_pct:.1f}%")
+            else:
+                st.metric("Status", st.session_state.bill_data.get(
+                    "status", "processed"))
+
+        # Display correction attempts and validation errors if available
+        correction_attempts = st.session_state.bill_data.get(
+            "correction_attempts", 0)
+        errors = st.session_state.bill_data.get("errors", [])
+
+        if correction_attempts > 0 or errors:
+            st.divider()
+            info_col1, info_col2 = st.columns(2)
+            with info_col1:
+                if correction_attempts > 0:
+                    st.info(
+                        f"🔄 Made {correction_attempts} correction attempt(s) to validate data")
+            with info_col2:
+                if errors:
+                    st.warning(
+                        f"⚠️ {len(errors)} validation issue(s) found and corrected")
+                    with st.expander("View details"):
+                        for error in errors:
+                            st.caption(f"• {error}")
 
     st.divider()
 

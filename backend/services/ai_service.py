@@ -157,15 +157,20 @@ class AIService:
             return "Error: AI service not available"
 
         try:
-            # Prepare bill context
-            bill_context = json.dumps({
-                "merchant": bill_data.merchant_name,
+            # Prepare comprehensive bill context with all available fields
+            bill_context_dict = {
+                "merchant_name": bill_data.merchant_name,
+                "merchant_address": bill_data.merchant_address,
+                "merchant_phone": bill_data.merchant_phone,
+                "invoice_number": bill_data.invoice_number,
                 "date": bill_data.transaction_date,
+                "time": bill_data.transaction_time,
+                "payment_method": bill_data.payment_method,
                 "items": [
                     {
                         "name": item.item_name,
                         "qty": item.quantity,
-                        "price": item.unit_price,
+                        "unit_price": item.unit_price,
                         "total": item.total_price,
                         "tax": item.tax
                     }
@@ -173,16 +178,38 @@ class AIService:
                 ],
                 "subtotal": bill_data.subtotal,
                 "tax": bill_data.tax_amount,
+                "total_discount": bill_data.total_discount if hasattr(bill_data, 'total_discount') else None,
                 "total": bill_data.total_amount,
-                "payment": bill_data.payment_method
-            }, indent=2)
+            }
+
+            # Add invoice-specific fields if this is an invoice
+            if isinstance(bill_data, InvoiceData):
+                bill_context_dict.update({
+                    "customer_name": bill_data.customer_name,
+                    "billing_address": bill_data.billing_address,
+                    "billing_address_recipient": bill_data.billing_address_recipient,
+                    "shipping_address": bill_data.shipping_address,
+                    "shipping_address_recipient": bill_data.shipping_address_recipient,
+                    "vendor_tax_id": bill_data.vendor_tax_id,
+                    "due_date": bill_data.due_date,
+                })
+            # Add receipt-specific fields if this is a receipt
+            elif isinstance(bill_data, ReceiptData):
+                bill_context_dict.update({
+                    "staff_id": bill_data.staff_id,
+                    "store_location": bill_data.store_location,
+                    "tip_amount": bill_data.tip_amount,
+                    "total_with_tip": bill_data.total_with_tip,
+                })
+
+            bill_context = json.dumps(bill_context_dict, indent=2)
 
             response = self.client.chat.completions.create(
                 model=self.deployment,
                 messages=[
                     {
                         "role": "system",
-                        "content": "You are a helpful assistant that answers questions about invoices. Answer based only on the provided invoice data."
+                        "content": "You are a helpful assistant that answers questions about invoices and receipts. Answer based only on the provided bill data. If the information is not available, clearly state that. When formatting responses: use plain bullet points (- ) for lists, never use bold or italic text, never mix formatting styles. Keep all responses clean and consistent."
                     },
                     {
                         "role": "user",
